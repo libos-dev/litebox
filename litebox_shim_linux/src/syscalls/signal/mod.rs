@@ -16,7 +16,11 @@ use crate::{ShimPlatform, Task, UserPtr, UserPtrMut};
 use alloc::collections::vec_deque::VecDeque;
 use alloc::sync::Arc;
 use core::cell::{Cell, RefCell};
-use litebox::{shim::Exception, sync::Mutex, utils::ReinterpretUnsignedExt as _};
+use litebox::{
+    shim::Exception,
+    sync::{Mutex, MutexGuard},
+    utils::ReinterpretUnsignedExt as _,
+};
 use litebox_common_linux::signal::{
     FPE_INTDIV, ILL_ILLOPN, MINSIGSTKSZ, NSIG, SI_KERNEL, SI_USER, SIG_DFL, SIG_IGN, SaFlags,
     SigAction, SigAltStack, SigSet, Siginfo, SiginfoData, SigmaskHow, Signal, SsFlags, Ucontext,
@@ -27,7 +31,7 @@ pub(crate) struct SignalState<Platform: ShimPlatform> {
     /// Pending thread signals.
     pending: RefCell<PendingSignals>,
     /// Pending process signals (shared across all threads).
-    shared_pending: Arc<Mutex<Platform, PendingSignals>>,
+    shared_pending: Arc<Mutex<Platform, ProcessPendingSignals>>,
     /// Currently blocked signals.
     blocked: Cell<SigSet>,
     /// Signal handlers.
@@ -42,7 +46,10 @@ impl<Platform: ShimPlatform> SignalState<Platform> {
     pub fn new_process() -> Self {
         Self {
             pending: RefCell::new(PendingSignals::new()),
-            shared_pending: Arc::new(Mutex::new(PendingSignals::new())),
+            shared_pending: Arc::new(Mutex::new(ProcessPendingSignals {
+                signals: PendingSignals::new(),
+                timer_expirations: SigSet::empty(),
+            })),
             blocked: Cell::new(SigSet::empty()),
             handlers: RefCell::new(Arc::new(SignalHandlers::new())),
             altstack: Cell::new(SigAltStack {
@@ -83,6 +90,15 @@ impl<Platform: ShimPlatform> SignalState<Platform> {
             // Preserve last exception
             last_exception: self.last_exception.clone(),
         }
+    }
+
+    /// Records a timer expiration for this process without running guest code.
+    pub(crate) fn timer_notification(
+        &self,
+        signal: Signal,
+    ) -> impl Fn() + Send + Sync + use<Platform> {
+        let pending = self.shared_pending.clone();
+        move || pending.lock().timer_expirations.add(signal)
     }
 
     /// Resets signal state for an `execve` call.
@@ -173,6 +189,12 @@ impl<Platform: ShimPlatform> Clone for SignalHandlers<Platform> {
             inner: Mutex::new(self.inner.lock().clone()),
         }
     }
+}
+
+struct ProcessPendingSignals {
+    signals: PendingSignals,
+    /// Expirations recorded by the host, to be queued using the guest's signal rules.
+    timer_expirations: SigSet,
 }
 
 struct PendingSignals {
@@ -547,7 +569,7 @@ impl<Platform: ShimPlatform> Task<Platform> {
         if !thread_pending.is_empty() {
             return true;
         }
-        let shared_pending = self.signals.shared_pending.lock().pending & !blocked;
+        let shared_pending = self.lock_process_pending().signals.pending & !blocked;
         !shared_pending.is_empty()
     }
 
@@ -556,7 +578,7 @@ impl<Platform: ShimPlatform> Task<Platform> {
     pub(crate) fn pending_signal_set(&self) -> SigSet {
         let blocked = self.signals.blocked.get();
         let thread = self.signals.pending.borrow().pending & !blocked;
-        let shared = self.signals.shared_pending.lock().pending & !blocked;
+        let shared = self.lock_process_pending().signals.pending & !blocked;
         thread | shared
     }
 
@@ -575,7 +597,8 @@ impl<Platform: ShimPlatform> Task<Platform> {
                     (signal, pending.remove(signal))
                 } else {
                     // Then try shared pending.
-                    let mut shared = self.signals.shared_pending.lock();
+                    let mut pending = self.lock_process_pending();
+                    let shared = &mut pending.signals;
                     if let Some(signal) = shared.next(blocked) {
                         (signal, shared.remove(signal))
                     } else {
@@ -654,14 +677,23 @@ impl<Platform: ShimPlatform> Task<Platform> {
     }
 
     pub(crate) fn queue_signals(&self, signal: litebox_common_linux::signal::Signal) {
-        if signal == litebox_common_linux::signal::Signal::SIGALRM {
-            // The platform timer fired; clear the stored deadline so that a
-            // subsequent `alarm()` call does not see a stale positive remaining
-            // time due to timer imprecision (the timer can fire slightly before
-            // the exact deadline).
-            self.process().alarm_timer.lock().deadline = None;
-        }
         self.send_shared_signal(signal, siginfo_kill(signal));
+    }
+
+    fn lock_process_pending(&self) -> MutexGuard<'_, Platform, ProcessPendingSignals> {
+        let mut pending = self.signals.shared_pending.lock();
+        // Transfer the expirations under the queue lock, so another eligible
+        // thread cannot miss a signal while it is being moved into the queue.
+        // Leave blocked signals available to a sibling that can receive them.
+        for signal in pending.timer_expirations & !self.signals.blocked.get() {
+            pending.timer_expirations.remove(signal);
+            if !self.is_signal_ignored(signal) {
+                pending
+                    .signals
+                    .push(&self.process().limits, signal, siginfo_kill(signal));
+            }
+        }
+        pending
     }
 
     /// Returns whether the given signal is currently being ignored.
@@ -703,6 +735,7 @@ impl<Platform: ShimPlatform> Task<Platform> {
         self.signals
             .shared_pending
             .lock()
+            .signals
             .push(&self.process().limits, signal, siginfo);
     }
 

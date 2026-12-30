@@ -81,7 +81,7 @@ pub trait ShimPlatform:
     + litebox::platform::StdioProvider
     + litebox::platform::ArchSpecificProvider
     + litebox::platform::ThreadProvider<ExecutionContext = litebox_common_linux::PtRegs>
-    + litebox::platform::TimerProvider<Signal = litebox_common_linux::signal::Signal>
+    + litebox::platform::TimerProvider
     + litebox::platform::SignalProvider<Signal = litebox_common_linux::signal::Signal>
     + litebox::platform::IPInterfaceProvider
     + 'static
@@ -103,7 +103,7 @@ where
         + litebox::platform::StdioProvider
         + litebox::platform::ArchSpecificProvider
         + litebox::platform::ThreadProvider<ExecutionContext = litebox_common_linux::PtRegs>
-        + litebox::platform::TimerProvider<Signal = litebox_common_linux::signal::Signal>
+        + litebox::platform::TimerProvider
         + litebox::platform::SignalProvider<Signal = litebox_common_linux::signal::Signal>
         + litebox::platform::IPInterfaceProvider
         + 'static

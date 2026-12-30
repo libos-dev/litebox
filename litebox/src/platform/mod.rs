@@ -100,19 +100,22 @@ pub enum TimerCreationError {
     Unsupported,
 }
 
-/// Timer support for proactive signal delivery.
+/// Host support for one-shot timers.
 pub trait TimerProvider {
     /// The timer handle type.
     type TimerHandle: TimerHandle;
-    /// The signal type delivered by timers.
-    type Signal;
 
-    /// Create a new one-shot timer that delivers `signal` when it fires.
+    /// Create a timer that invokes `on_expiry` when it fires. The callback may
+    /// run on a host thread outside the guest. The caller decides how to handle
+    /// the expiration, including which guest to notify.
     ///
     /// By default, this returns an error indicating that timers are not supported.
     /// Platforms that support it should overwrite this.
     #[expect(unused_variables, reason = "returns an error by default")]
-    fn create_timer(&self, signal: Self::Signal) -> Result<Self::TimerHandle, TimerCreationError> {
+    fn create_timer<F: Fn() + Send + Sync + 'static>(
+        &self,
+        on_expiry: F,
+    ) -> Result<Self::TimerHandle, TimerCreationError> {
         Err(TimerCreationError::Unsupported)
     }
 }
@@ -122,7 +125,8 @@ pub trait TimerHandle: Sized {
     /// Arm (or re-arm) the timer to fire after `duration` elapses.
     ///
     /// If the timer is already armed, the previous deadline is replaced.
-    /// A zero duration cancels the timer without firing.
+    /// A zero duration disarms the timer, cancels queued callbacks, and waits
+    /// for any running callback to finish. Do not disarm it from its own callback.
     fn set_timer(&self, duration: core::time::Duration);
 
     /// Delete the timer.
@@ -137,7 +141,7 @@ pub trait SignalProvider {
     /// The signal type produced by this platform.
     type Signal;
 
-    /// Atomically take all pending asynchronous signals (e.g., SIGINT and SIGALRM)
+    /// Atomically take all pending host-originated signals (e.g., SIGINT)
     /// for the current thread, passing each one to `f`.
     ///
     /// Platforms that support asynchronous signals should override this method.

@@ -1077,26 +1077,24 @@ impl<const ALIGN: usize> litebox::platform::ThreadProvider for WindowsUserland<A
 
 impl<const ALIGN: usize> litebox::platform::TimerProvider for WindowsUserland<ALIGN> {
     type TimerHandle = TimerHandle;
-    type Signal = litebox_common_linux::signal::Signal;
 
-    fn create_timer(
+    fn create_timer<F: Fn() + Send + Sync + 'static>(
         &self,
-        signal: Self::Signal,
+        on_expiry: F,
     ) -> Result<Self::TimerHandle, litebox::platform::TimerCreationError> {
-        let ctx = Box::new(TimerCallbackContext { signal });
+        let callback = Arc::new(on_expiry);
 
         // Create a threadpool timer with the callback registered up-front.
         // The callback fires whenever the timer is armed via
         // `SetThreadpoolTimer` and the due time elapses.
         //
-        // Safety: We pass a raw pointer to `ctx` which is heap-allocated via
-        // `Box` and lives as long as the `TimerHandle`. The `Drop` impl
-        // cancels and waits for all in-flight callbacks before the `Box` is
-        // dropped, so the pointer remains valid for every callback invocation.
+        // Safety: The timer handle keeps a strong reference to the callback.
+        // Its `Drop` impl cancels the timer and waits for in-flight callbacks
+        // before releasing that reference, so the pointer remains valid.
         let tp_timer = unsafe {
             Win32_Threading::CreateThreadpoolTimer(
-                Some(threadpool_timer_callback),
-                &raw const *ctx as *mut c_void,
+                Some(threadpool_timer_callback::<F>),
+                Arc::as_ptr(&callback).cast_mut().cast(),
                 std::ptr::null(),
             )
         };
@@ -1107,28 +1105,33 @@ impl<const ALIGN: usize> litebox::platform::TimerProvider for WindowsUserland<AL
         );
         Ok(TimerHandle {
             tp_timer,
-            _ctx: ctx,
+            _callback: callback,
         })
     }
 }
 
 pub struct TimerHandle {
     tp_timer: Win32_Threading::PTP_TIMER,
-    /// Prevent the context from being dropped while the timer is alive.
-    /// The raw pointer passed to the threadpool callback points into this box.
-    _ctx: Box<TimerCallbackContext>,
+    /// Keeps the callback referenced by the Windows threadpool timer alive.
+    _callback: Arc<dyn Fn() + Send + Sync>,
+}
+
+impl TimerHandle {
+    fn disarm(&self) {
+        // SAFETY: The timer is live. Cancel callbacks that have not started
+        // and wait for in-flight ones before reusing or closing the timer.
+        unsafe {
+            Win32_Threading::SetThreadpoolTimer(self.tp_timer, std::ptr::null(), 0, 0);
+            Win32_Threading::WaitForThreadpoolTimerCallbacks(self.tp_timer, 1);
+        }
+    }
 }
 
 impl Drop for TimerHandle {
     fn drop(&mut self) {
-        // Cancel any pending callback, wait for in-flight callbacks to
-        // complete, then close the threadpool timer.
-        //
-        // After this sequence completes the callback will never run again, so
-        // it is safe to let `self.ctx` (the `Box`) drop normally.
+        self.disarm();
+        // SAFETY: No callbacks are queued or running after disarming.
         unsafe {
-            Win32_Threading::SetThreadpoolTimer(self.tp_timer, std::ptr::null(), 0, 0);
-            Win32_Threading::WaitForThreadpoolTimerCallbacks(self.tp_timer, 1);
             Win32_Threading::CloseThreadpoolTimer(self.tp_timer);
         }
     }
@@ -1137,19 +1140,14 @@ impl Drop for TimerHandle {
 impl litebox::platform::TimerHandle for TimerHandle {
     fn set_timer(&self, duration: core::time::Duration) {
         if duration.is_zero() {
-            // A zero duration cancels the timer without firing.
-            // Passing NULL as the due-time pointer tells Windows to cancel
-            // the pending callback.
-            unsafe {
-                Win32_Threading::SetThreadpoolTimer(self.tp_timer, std::ptr::null(), 0, 0);
-            }
+            self.disarm();
             return;
         }
 
         // Due time is in 100 ns intervals; negative means relative.
         // Pack into a FILETIME for SetThreadpoolTimer.
         let due_time_100ns: i64 = {
-            let intervals = duration.as_nanos() / 100;
+            let intervals = duration.as_nanos().div_ceil(100);
             -(i64::try_from(intervals).unwrap_or(i64::MAX))
         };
         let due_time = FILETIME {
@@ -1170,27 +1168,16 @@ impl litebox::platform::TimerHandle for TimerHandle {
     }
 }
 
-/// Context shared between the `TimerHandle` and the threadpool timer callback.
-struct TimerCallbackContext {
-    signal: litebox_common_linux::signal::Signal,
-}
-
 /// Threadpool timer callback registered via `CreateThreadpoolTimer`.
-///
-/// Picks an arbitrary active thread and delivers the signal.
-unsafe extern "system" fn threadpool_timer_callback(
+unsafe extern "system" fn threadpool_timer_callback<F: Fn() + Send + Sync + 'static>(
     _instance: Win32_Threading::PTP_CALLBACK_INSTANCE,
     context: *mut c_void,
     _timer: Win32_Threading::PTP_TIMER,
 ) {
-    // Safety: `context` points to the `TimerCallbackContext` owned by the
-    // `TimerHandle`. The handle's `Drop` impl waits for all in-flight
-    // callbacks before dropping the context, so this reference is valid.
-    let ctx = unsafe { &*context.cast::<TimerCallbackContext>() };
-    let thread = ACTIVE_THREADS.lock().unwrap().first().cloned();
-    if let Some(thread) = thread {
-        thread.deliver_signal(ctx.signal);
-    }
+    // Safety: `context` points to the callback kept alive by the timer handle.
+    // The handle waits for all in-flight invocations before releasing it.
+    let on_expiry = unsafe { &*context.cast::<F>() };
+    on_expiry();
 }
 
 /// Console control handler registered via `SetConsoleCtrlHandler`.
@@ -1227,7 +1214,7 @@ thread_local! {
     static CURRENT_THREAD_HANDLE: RefCell<Option<ThreadHandle>> = const { RefCell::new(None) };
 }
 
-/// Global registry of all active managed thread handles.
+/// Global registry of active managed thread handles for host console signals.
 ///
 /// Threads are registered in [`ThreadHandle::run_with_handle`] and
 /// removed when the guard drops.

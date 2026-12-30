@@ -13,14 +13,14 @@ use core::mem::offset_of;
 use core::sync::atomic::{AtomicBool, Ordering};
 use core::time::Duration;
 use litebox::event::wait::WaitError;
-use litebox::platform::TimerHandle;
 use litebox::platform::{ArchSpecificRegister, RawMutex as _};
 use litebox::platform::{Instant as _, SystemTime as _, TimeProvider};
+use litebox::platform::{TimerCreationError, TimerHandle, TimerProvider};
 use litebox::sync::{Mutex, RwLock};
 use litebox::utils::TruncateExt as _;
 use litebox_common_linux::{
     ArchPrctlArg, CloneFlags, FutexArgs, IntervalTimer, ItimerVal, PrctlArg, TimeParam,
-    errno::Errno,
+    errno::Errno, signal::Signal,
 };
 
 /// Process-management-related state on [`Task`].
@@ -115,7 +115,7 @@ pub(crate) struct Process<Platform: ShimPlatform> {
     /// Number of threads in this process. Always updated under the `inner`
     /// mutex lock.
     nr_threads: <Platform as litebox::platform::RawMutexProvider>::RawMutex,
-    inner: Mutex<Platform, ProcessInner<Platform>>,
+    inner: Arc<Mutex<Platform, ProcessInner<Platform>>>,
     /// Resource limits for this process.
     pub(crate) limits: ResourceLimits<Platform>,
     /// Process-wide alarm timer.
@@ -127,6 +127,8 @@ pub(crate) struct Alarm<Platform: ShimPlatform> {
     pub(crate) handle: Option<<Platform as litebox::platform::TimerProvider>::TimerHandle>,
     /// The deadline for the alarm.
     pub(crate) deadline: Option<<Platform as litebox::platform::TimeProvider>::Instant>,
+    /// The host has fired, possibly slightly before its monotonic deadline.
+    expired: Arc<AtomicBool>,
 }
 
 impl<Platform: ShimPlatform> Alarm<Platform> {
@@ -136,6 +138,9 @@ impl<Platform: ShimPlatform> Alarm<Platform> {
         &self,
         now: <Platform as litebox::platform::TimeProvider>::Instant,
     ) -> Duration {
+        if self.expired.load(Ordering::Acquire) {
+            return Duration::ZERO;
+        }
         self.deadline
             .as_ref()
             .and_then(|d| d.checked_duration_since(&now))
@@ -169,16 +174,17 @@ impl<Platform: ShimPlatform> Process<Platform> {
         nr_threads.underlying_atomic().store(1, Ordering::Relaxed);
         Self {
             nr_threads,
-            inner: Mutex::new(ProcessInner {
+            inner: Arc::new(Mutex::new(ProcessInner {
                 exit_status: ExitStatus::Exit(0),
                 group_exit: false,
                 is_killing_other_threads: false,
                 threads: BTreeMap::from_iter([(pid, remote)]),
-            }),
+            })),
             limits: ResourceLimits::default(),
             alarm_timer: Mutex::new(Alarm {
                 handle: None,
                 deadline: None,
+                expired: Arc::new(AtomicBool::new(false)),
             }),
         }
     }
@@ -1129,28 +1135,66 @@ impl<Platform: ShimPlatform> Task<Platform> {
     fn arm_real_timer(&self, delay: Duration) -> Result<Duration, Errno> {
         let mut alarm = self.process().alarm_timer.lock();
         let now = self.global.platform.now();
-        let prev = alarm.remaining(now);
         let new_deadline = if delay.is_zero() {
             None
         } else {
             Some(now.checked_add(delay).ok_or(Errno::EINVAL)?)
         };
+        // Drain any old callback before resetting `expired` for the new deadline.
+        // The callback does not take the alarm lock.
+        if let Some(handle) = &alarm.handle {
+            handle.set_timer(Duration::ZERO);
+        }
+        let prev = alarm.remaining(now);
+        alarm.deadline = new_deadline;
+        if delay.is_zero() {
+            return Ok(prev);
+        }
+
+        alarm.expired.store(false, Ordering::Relaxed);
         if alarm.handle.is_none() {
-            match self
-                .global
-                .platform
-                .create_timer(litebox_common_linux::signal::Signal::SIGALRM)
-            {
+            let expired = alarm.expired.clone();
+            match self.create_process_signal_timer(Signal::SIGALRM, move || {
+                expired.store(true, Ordering::Release);
+            }) {
                 Ok(handle) => alarm.handle = Some(handle),
-                Err(litebox::platform::TimerCreationError::Unsupported) => {}
+                Err(TimerCreationError::Unsupported) => {}
                 Err(_) => unimplemented!(),
             }
         }
         if let Some(handle) = &alarm.handle {
             handle.set_timer(delay);
         }
-        alarm.deadline = new_deadline;
         Ok(prev)
+    }
+
+    fn create_process_signal_timer(
+        &self,
+        signal: Signal,
+        on_expiry: impl Fn() + Send + Sync + 'static,
+    ) -> Result<<Platform as TimerProvider>::TimerHandle, TimerCreationError> {
+        // The callback must not own the Process: it owns the timer, whose
+        // destructor waits for its callbacks to finish.
+        let process_state = Arc::downgrade(&self.process().inner);
+        let notify = self.signals.timer_notification(signal);
+        self.global.platform.create_timer(move || {
+            let Some(state) = process_state.upgrade() else {
+                return;
+            };
+            let state = state.lock();
+            if state.group_exit {
+                return;
+            }
+            on_expiry();
+            notify();
+            // Wake only threads of the owning process. Any of its unblocked
+            // threads can consume the one shared notification.
+            for thread in state.threads.values() {
+                if !thread.is_exiting.load(Ordering::Relaxed) {
+                    thread.interrupt();
+                }
+            }
+        })
     }
 
     /// Handle syscall `setitimer`.
@@ -1624,9 +1668,18 @@ impl<Platform: ShimPlatform> Task<Platform> {
 
 #[cfg(all(test, target_os = "windows", target_arch = "x86_64"))]
 mod tests {
+    use crate::syscalls::tests::TestPlatform;
     use crate::{UserPtr, UserPtrMut};
+    use litebox::platform::ThreadProvider;
 
     extern crate std;
+
+    fn run_timer_test<R>(task: &crate::Task<TestPlatform>, f: impl FnOnce() -> R) -> R {
+        <TestPlatform as ThreadProvider>::run_test_thread(|| {
+            task.handle_init_request(&mut litebox_common_linux::PtRegs::default());
+            f()
+        })
+    }
 
     #[test]
     fn resource_limit_cur_never_exceeds_max() {
@@ -1778,7 +1831,7 @@ mod tests {
         use litebox_common_linux::{ClockId, TimerFlags, Timespec};
 
         let task = crate::syscalls::tests::init_platform();
-        <crate::syscalls::tests::TestPlatform as litebox::platform::ThreadProvider>::run_test_thread(|| {
+        run_timer_test(&task, || {
             let platform = task.global.platform;
 
             // Set a 1-second alarm.
@@ -1837,7 +1890,7 @@ mod tests {
         use litebox_common_linux::{ClockId, TimerFlags, Timespec};
 
         let task = crate::syscalls::tests::init_platform();
-        <crate::syscalls::tests::TestPlatform as litebox::platform::ThreadProvider>::run_test_thread(|| {
+        run_timer_test(&task, || {
             assert_eq!(task.sys_alarm(1).unwrap(), 0);
             // Cancel before it fires.
             let remaining = task.sys_alarm(0).unwrap();
@@ -1873,7 +1926,7 @@ mod tests {
         };
 
         let task = crate::syscalls::tests::init_platform();
-        <crate::syscalls::tests::TestPlatform as litebox::platform::ThreadProvider>::run_test_thread(|| {
+        run_timer_test(&task, || {
             let block_set = SigSet::empty().with(Signal::SIGUSR1);
             task.sys_rt_sigprocmask(
                 SigmaskHow::SIG_BLOCK,
@@ -1886,11 +1939,17 @@ mod tests {
             assert_eq!(task.sys_alarm(1).unwrap(), 0);
             task.sys_tkill(task.tid, Signal::SIGUSR1.as_i32())
                 .expect("tkill failed");
-            assert!(!task.has_pending_signals(), "blocked SIGUSR1 should not be deliverable");
+            assert!(
+                !task.has_pending_signals(),
+                "blocked SIGUSR1 should not be deliverable"
+            );
 
             let mut regs = PtRegs::default();
             task.process_signals(&mut regs);
-            assert!(!task.has_pending_signals(), "blocked SIGUSR1 should remain undeliverable");
+            assert!(
+                !task.has_pending_signals(),
+                "blocked SIGUSR1 should remain undeliverable"
+            );
 
             task.sys_rt_sigprocmask(
                 SigmaskHow::SIG_UNBLOCK,
@@ -1904,7 +1963,10 @@ mod tests {
             task.sys_alarm(0).unwrap();
 
             let pending = task.pending_signal_set();
-            assert!(pending.contains(Signal::SIGUSR1), "expected SIGUSR1 pending");
+            assert!(
+                pending.contains(Signal::SIGUSR1),
+                "expected SIGUSR1 pending"
+            );
             assert!(
                 !pending.contains(Signal::SIGALRM),
                 "SIGALRM must not be what woke pause()"
@@ -1912,15 +1974,14 @@ mod tests {
         });
     }
 
-    /// Setting alarm with SIG_IGN for SIGALRM: a blocking operation is still
-    /// interrupted, but `process_signals` discards the signal.
+    /// An ignored SIGALRM does not interrupt a blocking operation.
     #[test]
     fn test_alarm_with_sigign() {
         use litebox_common_linux::signal::{SIG_IGN, SaFlags, SigAction, SigSet, Signal};
         use litebox_common_linux::{ClockId, TimerFlags, Timespec};
 
         let task = crate::syscalls::tests::init_platform();
-        <crate::syscalls::tests::TestPlatform as litebox::platform::ThreadProvider>::run_test_thread(|| {
+        run_timer_test(&task, || {
             // Install SIG_IGN for SIGALRM.
             let act = SigAction {
                 sigaction: SIG_IGN,
@@ -1971,21 +2032,43 @@ mod tests {
 
     #[test]
     fn test_timer_delivers_correct_signal() {
-        use litebox::platform::{TimerHandle as _, TimerProvider as _};
+        use litebox::{event::wait::CheckForInterrupt as _, platform::TimerHandle as _};
         use litebox_common_linux::signal::Signal;
         use litebox_common_linux::{ClockId, TimerFlags, Timespec};
+        use std::sync::mpsc;
+
+        // Register an unrelated guest first and keep it alive until the timer fires.
+        let (ready, started) = mpsc::channel();
+        let (stop, stopped) = mpsc::channel::<()>();
+        let other_guest = std::thread::spawn(move || {
+            let other = crate::syscalls::tests::init_platform();
+            run_timer_test(&other, || {
+                ready.send(()).unwrap();
+                let _ = stopped.recv();
+                assert!(
+                    !other.check_for_interrupt(),
+                    "timer notified an unrelated guest"
+                );
+            });
+        });
+        started.recv().unwrap();
 
         let task = crate::syscalls::tests::init_platform();
-        <crate::syscalls::tests::TestPlatform as litebox::platform::ThreadProvider>::run_test_thread(|| {
-            let platform = task.global.platform;
+        let handle = task
+            .spawn_clone_for_test(|creator| {
+                run_timer_test(&creator, || {
+                    let handle = creator
+                        .create_process_signal_timer(Signal::SIGUSR1, || {})
+                        .expect("create_timer failed");
+                    handle.set_timer(core::time::Duration::from_secs(1));
+                    handle
+                })
+            })
+            .join()
+            .unwrap();
 
-            // Create a timer that requests SIGUSR1
-            let handle = platform
-                .create_timer(Signal::SIGUSR1)
-                .expect("create_timer failed");
-            handle.set_timer(core::time::Duration::from_secs(1));
-
-            // Block in a nanosleep longer than the timer.
+        // The creating thread has exited, but the timer still belongs to this process.
+        run_timer_test(&task, || {
             let mut request = Timespec {
                 tv_sec: 5,
                 tv_nsec: 0,
@@ -1993,9 +2076,7 @@ mod tests {
             let result = task.sys_clock_nanosleep(
                 ClockId::Monotonic,
                 TimerFlags::empty(),
-                litebox_common_linux::TimeParam::Timespec64(UserPtrMut::from_ptr(
-                    &raw mut request,
-                )),
+                litebox_common_linux::TimeParam::Timespec64(UserPtrMut::from_ptr(&raw mut request)),
                 litebox_common_linux::TimeParam::None,
             );
             // The nanosleep should have been interrupted.
@@ -2019,6 +2100,8 @@ mod tests {
             // Clean up the timer.
             handle.delete_timer();
         });
+        drop(stop);
+        other_guest.join().unwrap();
     }
 
     #[test]
