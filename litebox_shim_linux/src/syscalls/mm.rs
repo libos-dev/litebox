@@ -1213,7 +1213,7 @@ mod tests {
         fs::{Mode, OFlags},
         platform::PageManagementProvider,
     };
-    use litebox_common_linux::{MRemapFlags, MapFlags, ProtFlags, errno::Errno};
+    use litebox_common_linux::{MRemapFlags, MapFlags, PAGE_SIZE, ProtFlags, errno::Errno};
 
     use crate::syscalls::tests::TestPlatform as Platform;
     use crate::{UserPtrMut, syscalls::tests::init_platform};
@@ -1348,8 +1348,22 @@ mod tests {
     fn test_mmap_fixed_noreplace() {
         let task = init_platform();
 
-        // First, create an initial mapping at a specific address away from boundaries
-        let base_addr = 0x1000_0000usize; // 256 MiB - safe middle ground
+        // Pick a free host range rather than relying on the loader's preferred ELF address.
+        let range_len = 5 * PAGE_SIZE;
+        let range_start = task
+            .sys_mmap(
+                0,
+                range_len,
+                ProtFlags::PROT_NONE,
+                MapFlags::MAP_ANON | MapFlags::MAP_PRIVATE,
+                -1,
+                0,
+            )
+            .unwrap();
+        // Leave the last page mapped so Windows keeps the reservation, while the first
+        // four pages have no guest mappings and can be used to test MAP_FIXED_NOREPLACE.
+        task.sys_munmap(range_start, 4 * PAGE_SIZE).unwrap();
+        let base_addr = range_start.as_usize() + PAGE_SIZE;
         let addr1 = task
             .sys_mmap(
                 base_addr,
@@ -1447,10 +1461,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(err, Errno::EPERM);
 
-        // Clean up
-        task.sys_munmap(addr3, 0x1000).unwrap();
-        task.sys_munmap(addr1, 0x2000).unwrap();
-        task.sys_munmap(addr2, 0x1000).unwrap();
+        task.sys_munmap(range_start, range_len).unwrap();
     }
 
     #[test]

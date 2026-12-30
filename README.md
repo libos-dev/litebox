@@ -38,6 +38,14 @@ cargo test --locked -p litebox_runner_linux_on_windows_userland --test loader
 
 The separate `run` integration suite uses a WSL Linux distribution for its guest files.
 
+The 9P tests require `diod`, and the syscall rewriter snapshot test requires GNU `objdump`.
+They are ignored by default. With the relevant tool on `PATH`, opt in to the corresponding suite:
+
+```text
+cargo test --locked -p litebox --lib fs::nine_p::tests -- --ignored
+cargo test --locked -p litebox_syscall_rewriter --test snapshot_tests -- --ignored
+```
+
 ## Contributing
 
 See the following files for details:

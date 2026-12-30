@@ -500,9 +500,23 @@ mod tests {
         task.sys_close(fd).expect("failed to close test ELF");
     }
 
+    fn guard_elf_mappings(task: &Task<TestPlatform>) -> litebox::utils::Defer<impl FnOnce() + '_> {
+        // The loader fixtures share the host address space and the low ELF hint.
+        static LAYOUT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let lock = LAYOUT_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        litebox::utils::defer(move || {
+            // SAFETY: These tests never execute guest code or share their task across threads.
+            unsafe { task.global.mm.release_memory() };
+            drop(lock);
+        })
+    }
+
     #[test]
     fn initial_stack_is_placed_top_down() {
         let task = crate::syscalls::tests::init_platform();
+        let _mappings = guard_elf_mappings(&task);
         let addr_max = <TestPlatform as PageManagementProvider<{ PAGE_SIZE }>>::TASK_ADDR_MAX;
         write_file(&task, "/pie", &minimal_elf(ET_DYN, None));
 
@@ -526,6 +540,7 @@ mod tests {
     #[test]
     fn elf_placement_keeps_main_low_and_interpreter_high() {
         let task = crate::syscalls::tests::init_platform();
+        let _mappings = guard_elf_mappings(&task);
         let addr_max = <TestPlatform as PageManagementProvider<{ PAGE_SIZE }>>::TASK_ADDR_MAX;
 
         // Occupy the preferred address and verify that fallback placement remains low.

@@ -138,6 +138,7 @@ fn connect_9p(
 // ---------------------------------------------------------------------------
 
 #[test]
+#[ignore = "requires diod on PATH"]
 fn test_nine_p_create_and_read_file() {
     let ctx = crate::fs::resolver::Context::new();
     let litebox = crate::LiteBox::new(MockPlatform::new());
@@ -179,6 +180,7 @@ fn test_nine_p_create_and_read_file() {
 }
 
 #[test]
+#[ignore = "requires diod on PATH"]
 fn test_nine_p_mkdir_and_readdir() {
     let ctx = crate::fs::resolver::Context::new();
     let litebox = crate::LiteBox::new(MockPlatform::new());
@@ -240,6 +242,7 @@ fn test_nine_p_mkdir_and_readdir() {
 }
 
 #[test]
+#[ignore = "requires diod on PATH"]
 fn test_nine_p_unlink_and_rmdir() {
     let ctx = crate::fs::resolver::Context::new();
     let litebox = crate::LiteBox::new(MockPlatform::new());
@@ -281,6 +284,7 @@ fn test_nine_p_unlink_and_rmdir() {
 }
 
 #[test]
+#[ignore = "requires diod on PATH"]
 fn test_nine_p_file_status() {
     let ctx = crate::fs::resolver::Context::new();
     let litebox = crate::LiteBox::new(MockPlatform::new());
@@ -324,6 +328,7 @@ fn test_nine_p_file_status() {
 }
 
 #[test]
+#[ignore = "requires diod on PATH"]
 fn test_nine_p_seek_and_partial_read() {
     let ctx = crate::fs::resolver::Context::new();
     let litebox = crate::LiteBox::new(MockPlatform::new());
@@ -362,6 +367,7 @@ fn test_nine_p_seek_and_partial_read() {
 }
 
 #[test]
+#[ignore = "requires diod on PATH"]
 fn test_nine_p_truncate() {
     let ctx = crate::fs::resolver::Context::new();
     let litebox = crate::LiteBox::new(MockPlatform::new());
@@ -390,6 +396,7 @@ fn test_nine_p_truncate() {
 }
 
 #[test]
+#[ignore = "requires diod on PATH"]
 fn test_nine_p_host_files_visible() {
     let ctx = crate::fs::resolver::Context::new();
     let litebox = crate::LiteBox::new(MockPlatform::new());
@@ -510,6 +517,7 @@ fn connect_9p_broken(
 /// Opening a file should fail with an I/O-class error when the connection
 /// breaks after the filesystem has been attached.
 #[test]
+#[ignore = "requires diod on PATH"]
 fn test_nine_p_broken_open() {
     let ctx = crate::fs::resolver::Context::new();
     let litebox = crate::LiteBox::new(MockPlatform::new());
@@ -523,6 +531,7 @@ fn test_nine_p_broken_open() {
 
 /// Creating a file should fail when the connection is broken.
 #[test]
+#[ignore = "requires diod on PATH"]
 fn test_nine_p_broken_create() {
     let ctx = crate::fs::resolver::Context::new();
     let litebox = crate::LiteBox::new(MockPlatform::new());
@@ -535,6 +544,7 @@ fn test_nine_p_broken_create() {
 
 /// Reading from an fd obtained before the break should fail.
 #[test]
+#[ignore = "requires diod on PATH"]
 fn test_nine_p_broken_read() {
     let ctx = crate::fs::resolver::Context::new();
     let litebox = crate::LiteBox::new(MockPlatform::new());
@@ -576,6 +586,7 @@ fn test_nine_p_broken_read() {
 
 /// Writing to an fd obtained before the break should fail.
 #[test]
+#[ignore = "requires diod on PATH"]
 fn test_nine_p_broken_write() {
     let ctx = crate::fs::resolver::Context::new();
     let litebox = crate::LiteBox::new(MockPlatform::new());
@@ -599,6 +610,7 @@ fn test_nine_p_broken_write() {
 
 /// mkdir should fail when the connection is broken.
 #[test]
+#[ignore = "requires diod on PATH"]
 fn test_nine_p_broken_mkdir() {
     let ctx = crate::fs::resolver::Context::new();
     let litebox = crate::LiteBox::new(MockPlatform::new());
@@ -611,6 +623,7 @@ fn test_nine_p_broken_mkdir() {
 
 /// readdir should fail when the connection breaks during the directory read.
 #[test]
+#[ignore = "requires diod on PATH"]
 fn test_nine_p_broken_readdir() {
     let ctx = crate::fs::resolver::Context::new();
     let litebox = crate::LiteBox::new(MockPlatform::new());
@@ -628,6 +641,7 @@ fn test_nine_p_broken_readdir() {
 
 /// unlink should fail when the connection is broken.
 #[test]
+#[ignore = "requires diod on PATH"]
 fn test_nine_p_broken_unlink() {
     let ctx = crate::fs::resolver::Context::new();
     let litebox = crate::LiteBox::new(MockPlatform::new());
@@ -654,6 +668,7 @@ fn test_nine_p_broken_unlink() {
 
 /// rmdir should fail when the connection is broken.
 #[test]
+#[ignore = "requires diod on PATH"]
 fn test_nine_p_broken_rmdir() {
     let ctx = crate::fs::resolver::Context::new();
     let litebox = crate::LiteBox::new(MockPlatform::new());
@@ -672,6 +687,7 @@ fn test_nine_p_broken_rmdir() {
 
 /// file_status should fail when the connection is broken.
 #[test]
+#[ignore = "requires diod on PATH"]
 fn test_nine_p_broken_file_status() {
     let ctx = crate::fs::resolver::Context::new();
     let litebox = crate::LiteBox::new(MockPlatform::new());
@@ -684,6 +700,7 @@ fn test_nine_p_broken_file_status() {
 
 /// truncate should fail when the connection breaks after open.
 #[test]
+#[ignore = "requires diod on PATH"]
 fn test_nine_p_broken_truncate() {
     let ctx = crate::fs::resolver::Context::new();
     let litebox = crate::LiteBox::new(MockPlatform::new());
@@ -717,6 +734,7 @@ fn test_nine_p_broken_truncate() {
 
 /// seek (RelativeToEnd, which requires a getattr) should fail when broken.
 #[test]
+#[ignore = "requires diod on PATH"]
 fn test_nine_p_broken_seek() {
     let ctx = crate::fs::resolver::Context::new();
     let litebox = crate::LiteBox::new(MockPlatform::new());
@@ -749,6 +767,7 @@ fn test_nine_p_broken_seek() {
 }
 
 #[test]
+#[ignore = "requires diod on PATH"]
 fn test_nine_p_deep_path_walk() {
     use core::fmt::Write as _;
 
@@ -794,6 +813,7 @@ fn test_nine_p_deep_path_walk() {
 
 #[cfg(target_os = "linux")]
 #[test]
+#[ignore = "requires diod on PATH"]
 fn test_nine_p_chmod() {
     let ctx = crate::fs::resolver::Context::new();
     let litebox = crate::LiteBox::new(MockPlatform::new());
@@ -837,6 +857,7 @@ fn test_nine_p_chmod() {
 }
 
 #[test]
+#[ignore = "requires diod on PATH"]
 fn test_nine_p_chown() {
     let ctx = crate::fs::resolver::Context::new();
     let litebox = crate::LiteBox::new(MockPlatform::new());
@@ -877,6 +898,7 @@ fn test_nine_p_chown() {
 }
 
 #[test]
+#[ignore = "requires diod on PATH"]
 fn test_nine_p_fd_file_status() {
     let ctx = crate::fs::resolver::Context::new();
     let litebox = crate::LiteBox::new(MockPlatform::new());
@@ -918,6 +940,7 @@ fn test_nine_p_fd_file_status() {
 }
 
 #[test]
+#[ignore = "requires diod on PATH"]
 fn test_nine_p_large_read_write() {
     let ctx = crate::fs::resolver::Context::new();
     let litebox = crate::LiteBox::new(MockPlatform::new());
@@ -975,6 +998,7 @@ fn test_nine_p_large_read_write() {
 }
 
 #[test]
+#[ignore = "requires diod on PATH"]
 fn test_nine_p_explicit_offset_read_write() {
     let ctx = crate::fs::resolver::Context::new();
     let litebox = crate::LiteBox::new(MockPlatform::new());

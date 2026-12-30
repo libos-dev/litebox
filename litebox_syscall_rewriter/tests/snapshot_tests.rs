@@ -84,6 +84,7 @@ fn run_snapshot_test(input: &[u8], snapshot: &str) {
 }
 
 #[test]
+#[ignore = "requires GNU objdump on PATH"]
 fn snapshot_test_hello_world_x86_64() {
     run_snapshot_test(HELLO_INPUT_64, "hello-diff");
 }
