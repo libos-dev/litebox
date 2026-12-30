@@ -8,7 +8,7 @@ target = "x86_64_vtl1.json"
 
 # No jump/lookup tables: a mispredicted bounds check on an attacker-controlled
 # `match` value (e.g., a syscall number) could otherwise load a branch target
-# from out of bounds (Spectre v1). `RUSTFLAGS` overrides this; CI sets it too.
+# from out of bounds (Spectre v1). `RUSTFLAGS` overrides this.
 rustflags = ["-Cjump-tables=no"]
 
 [alias]

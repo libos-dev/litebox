@@ -13,8 +13,6 @@ The recommended sequence during development is:
 3. **Lint**: `cargo clippy --all-targets --all-features`
 4. **Test**: `cargo nextest run`
 
-- Full CI checks are defined in `.github/workflows/ci.yml`.
-
 ## Key Guidelines
 
 1. Follow Rust best practices and idiomatic patterns.
