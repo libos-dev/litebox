@@ -1207,7 +1207,7 @@ impl<Platform: ShimPlatform> Task<Platform> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "windows", target_arch = "x86_64"))]
 mod tests {
     use litebox::{
         fs::{Mode, OFlags},
@@ -1220,7 +1220,7 @@ mod tests {
 
     #[test]
     fn brk_respects_initial_break_and_shrinks_within_current_page() {
-        let task = init_platform(None);
+        let task = init_platform();
         let initial = 0x4000_0123;
         let below_initial = 0x4000_0042;
         let grown = 0x4000_0321;
@@ -1246,7 +1246,7 @@ mod tests {
 
     #[test]
     fn test_anonymous_mmap() {
-        let task = init_platform(None);
+        let task = init_platform();
 
         let addr = task
             .sys_mmap(
@@ -1266,7 +1266,7 @@ mod tests {
 
     #[test]
     fn test_file_backed_mmap() {
-        let task = init_platform(None);
+        let task = init_platform();
 
         let content = b"Hello, world!";
         let fd = task
@@ -1308,7 +1308,7 @@ mod tests {
 
     #[test]
     fn test_mremap() {
-        let task = init_platform(None);
+        let task = init_platform();
 
         let addr = task
             .sys_mmap(
@@ -1346,7 +1346,7 @@ mod tests {
 
     #[test]
     fn test_mmap_fixed_noreplace() {
-        let task = init_platform(None);
+        let task = init_platform();
 
         // First, create an initial mapping at a specific address away from boundaries
         let base_addr = 0x1000_0000usize; // 256 MiB - safe middle ground
@@ -1453,13 +1453,9 @@ mod tests {
         task.sys_munmap(addr2, 0x1000).unwrap();
     }
 
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
     #[test]
     fn test_collision_with_global_allocator() {
-        let task = init_platform(None);
-        #[cfg(target_os = "linux")]
-        let external_platform = Platform::new(None);
-        #[cfg(target_os = "windows")]
+        let task = init_platform();
         let external_platform = Platform::new();
         let mut data = alloc::vec::Vec::new();
         let mut count = 0;
@@ -1549,7 +1545,7 @@ mod tests {
 
     #[test]
     fn test_map_shared_anonymous() {
-        let task = init_platform(None);
+        let task = init_platform();
 
         // MAP_SHARED | MAP_ANON with PROT_READ should succeed
         let addr = task
@@ -1584,7 +1580,7 @@ mod tests {
 
     #[test]
     fn test_map_shared_anonymous_writable() {
-        let task = init_platform(None);
+        let task = init_platform();
 
         // MAP_SHARED | MAP_ANON with PROT_WRITE should succeed
         let addr = task
@@ -1607,7 +1603,7 @@ mod tests {
 
     #[test]
     fn test_map_shared_readonly_file() {
-        let task = init_platform(None);
+        let task = init_platform();
 
         let content = b"Hello, shared!";
         let fd = task
@@ -1641,7 +1637,7 @@ mod tests {
 
     #[test]
     fn test_madvise() {
-        let task = init_platform(None);
+        let task = init_platform();
 
         let addr = task
             .sys_mmap(
@@ -1687,7 +1683,7 @@ mod tests {
     #[cfg(not(target_os = "windows"))]
     #[test]
     fn test_fallible_read() {
-        let _ = init_platform(None);
+        let _ = init_platform();
 
         let ptr = UserPtrMut::<u8>::from_usize(0xdeadbeef);
         let result = ptr.read_at_offset::<Platform>(0);

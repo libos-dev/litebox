@@ -1,53 +1,15 @@
 [workspace]
 resolver = "2"
 members = [
-    "litebox", 
-    "litebox_common_linux",
-    "litebox_common_optee",
-    "litebox_common_lvbs",
-    "litebox_platform_linux_kernel",
-    "litebox_platform_linux_userland",
-    "litebox_platform_windows_userland",
-    "litebox_platform_lvbs",
-    "litebox_runner_linux_userland",
-    "litebox_runner_linux_on_windows_userland",
-    "litebox_runner_lvbs",
-    "litebox_runner_optee_on_linux_userland",
-    "litebox_shim_linux",
-    "litebox_shim_optee",
-    "litebox_service_heki",
-    "litebox_syscall_rewriter",
-    "litebox_packager",
-    "litebox_runner_snp",
-    "litebox_util_log",
-    "litebox_util_log_macros",
-    # Development-only tests and benchmarks are not released as LiteBox crates.
-    "dev_tests",
-    "dev_bench",
-]
-default-members = [
     "litebox",
     "litebox_common_linux",
-    "litebox_common_optee",
-    "litebox_common_lvbs",
-    "litebox_platform_linux_kernel",
-    "litebox_platform_linux_userland",
     "litebox_platform_windows_userland",
-    "litebox_platform_lvbs",
-    "litebox_runner_linux_userland",
     "litebox_runner_linux_on_windows_userland",
     "litebox_shim_linux",
-    "litebox_shim_optee",
-    "litebox_service_heki",
     "litebox_syscall_rewriter",
-    "litebox_packager",
     "litebox_util_log",
     "litebox_util_log_macros",
-    "dev_tests",
-    "dev_bench",
 ]
-# We exclude `litebox_runner_lvbs` from `default-members` because it requires
-# a custom target and `-Z build-std`, which requires a nightly toolchain.
 
 [workspace.lints.cargo]
 unused_dependencies = "deny"

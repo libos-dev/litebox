@@ -37,8 +37,7 @@ pub struct CliArgs {
     pub unstable: bool,
     /// Tar archive containing the program and its shared libraries.
     ///
-    /// All ELF binaries should be pre-rewritten with the syscall rewriter
-    /// (e.g., via `litebox-packager`).
+    /// All ELF binaries should be pre-rewritten with `litebox_syscall_rewriter`.
     #[arg(long = "initial-files", value_name = "PATH_TO_TAR", value_hint = clap::ValueHint::FilePath)]
     pub initial_files: PathBuf,
 }

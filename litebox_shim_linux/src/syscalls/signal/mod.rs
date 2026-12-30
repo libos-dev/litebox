@@ -552,7 +552,7 @@ impl<Platform: ShimPlatform> Task<Platform> {
     }
 
     /// Returns the set of all pending (deliverable) signals.
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "windows", target_arch = "x86_64"))]
     pub(crate) fn pending_signal_set(&self) -> SigSet {
         let blocked = self.signals.blocked.get();
         let thread = self.signals.pending.borrow().pending & !blocked;
@@ -560,7 +560,7 @@ impl<Platform: ShimPlatform> Task<Platform> {
         thread | shared
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "windows", target_arch = "x86_64"))]
     pub(crate) fn take_pending_siginfo(&self, signal: Signal) -> Siginfo {
         self.signals.pending.borrow_mut().remove(signal)
     }

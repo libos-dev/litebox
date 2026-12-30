@@ -9,18 +9,34 @@
 > you need long-term stability, it may be best to wait for a stable release, or
 > be prepared to adapt to updates along the way.
 
-LiteBox is a sandboxing library OS that drastically cuts down the interface to the host, thereby reducing attack surface.  It focuses on easy interop of various "North" shims and "South" platforms.  LiteBox is designed for usage in both kernel and non-kernel scenarios.
+This workspace runs x86-64 Linux ELF programs on x86-64 Windows. It combines the Linux ABI shim (north), the Windows userland platform (south), and the LiteBox library OS.
 
-LiteBox exposes a Rust-y [`nix`](https://docs.rs/nix)/[`rustix`](https://docs.rs/rustix)-inspired "North" interface when it is provided a `Platform` interface at its "South".  These interfaces allow for a wide variety of use-cases, easily allowing for connection between any of the North--South pairs.
+## Build and run
 
-Example use cases include:
-- Running unmodified Linux programs on Windows
-- Sandboxing Linux applications on Linux
-- Run programs on top of SEV SNP
-- Running OP-TEE programs on Linux
-- Running on LVBS
+On x86-64 Windows, build both the runner and the ELF syscall rewriter:
 
-![LiteBox and related projects](./.figures/litebox.svg)
+```powershell
+cargo build --locked --release -p litebox_runner_linux_on_windows_userland -p litebox_syscall_rewriter
+```
+
+Prepare a guest root directory with your executable and, for dynamic binaries, its ELF interpreter and shared libraries at their expected guest paths. Rewrite the ELF files with `litebox_syscall_rewriter` before archiving them. For example, for a statically linked executable:
+
+```powershell
+New-Item -ItemType Directory -Force rootfs/bin
+./target/release/litebox_syscall_rewriter.exe ./hello -o ./rootfs/bin/hello
+tar -cf rootfs.tar -C rootfs .
+./target/release/litebox_runner_linux_on_windows_userland.exe --initial-files rootfs.tar /bin/hello
+```
+
+## Tests
+
+Run the Windows loader integration tests using the bundled ELF fixtures:
+
+```powershell
+cargo test --locked -p litebox_runner_linux_on_windows_userland --test loader
+```
+
+The separate `run` integration suite uses a WSL Linux distribution for its guest files.
 
 ## Contributing
 

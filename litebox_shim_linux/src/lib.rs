@@ -1418,7 +1418,7 @@ impl<Platform: ShimPlatform> Drop for Task<Platform> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "windows", target_arch = "x86_64"))]
 mod test_utils {
     extern crate std;
     use super::*;

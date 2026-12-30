@@ -361,7 +361,7 @@ impl From<ElfLoaderError> for litebox_common_linux::errno::Errno {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "windows", target_arch = "x86_64"))]
 mod tests {
     extern crate std;
 
@@ -502,7 +502,7 @@ mod tests {
 
     #[test]
     fn initial_stack_is_placed_top_down() {
-        let task = crate::syscalls::tests::init_platform(None);
+        let task = crate::syscalls::tests::init_platform();
         let addr_max = <TestPlatform as PageManagementProvider<{ PAGE_SIZE }>>::TASK_ADDR_MAX;
         write_file(&task, "/pie", &minimal_elf(ET_DYN, None));
 
@@ -525,7 +525,7 @@ mod tests {
 
     #[test]
     fn elf_placement_keeps_main_low_and_interpreter_high() {
-        let task = crate::syscalls::tests::init_platform(None);
+        let task = crate::syscalls::tests::init_platform();
         let addr_max = <TestPlatform as PageManagementProvider<{ PAGE_SIZE }>>::TASK_ADDR_MAX;
 
         // Occupy the preferred address and verify that fallback placement remains low.

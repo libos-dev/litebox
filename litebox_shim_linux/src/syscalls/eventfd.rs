@@ -125,7 +125,7 @@ impl<Platform: RawSyncPrimitivesProvider + TimeProvider> IOPollable for EventFil
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "windows", target_arch = "x86_64"))]
 mod tests {
     use crate::syscalls::tests::TestPlatform;
     use litebox::event::wait::WaitState;
@@ -134,12 +134,12 @@ mod tests {
     extern crate std;
 
     fn platform() -> &'static TestPlatform {
-        crate::syscalls::tests::test_platform(None)
+        crate::syscalls::tests::test_platform()
     }
 
     #[test]
     fn test_semaphore_eventfd() {
-        let _task = crate::syscalls::tests::init_platform(None);
+        let _task = crate::syscalls::tests::init_platform();
 
         let eventfd = alloc::sync::Arc::new(super::EventFile::new(0, EfdFlags::SEMAPHORE));
         let total = 8;
@@ -160,7 +160,7 @@ mod tests {
 
     #[test]
     fn test_blocking_eventfd() {
-        let _task = crate::syscalls::tests::init_platform(None);
+        let _task = crate::syscalls::tests::init_platform();
 
         let eventfd = alloc::sync::Arc::new(super::EventFile::new(0, EfdFlags::empty()));
         let copied_eventfd = eventfd.clone();
@@ -185,7 +185,7 @@ mod tests {
 
     #[test]
     fn test_blocking_eventfd_no_race_on_massive_readwrite() {
-        let _task = crate::syscalls::tests::init_platform(None);
+        let _task = crate::syscalls::tests::init_platform();
 
         let eventfd = alloc::sync::Arc::new(super::EventFile::new(0, EfdFlags::empty()));
         let copied_eventfd = eventfd.clone();
@@ -205,7 +205,7 @@ mod tests {
 
     #[test]
     fn test_nonblocking_eventfd() {
-        let _task = crate::syscalls::tests::init_platform(None);
+        let _task = crate::syscalls::tests::init_platform();
 
         let eventfd = alloc::sync::Arc::new(super::EventFile::new(0, EfdFlags::NONBLOCK));
         let copied_eventfd = eventfd.clone();

@@ -212,7 +212,7 @@ impl<Platform: ShimPlatform, T> Channel<Platform, T> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "windows", target_arch = "x86_64"))]
 mod tests {
     use super::*;
     use crate::syscalls::tests::TestPlatform;
